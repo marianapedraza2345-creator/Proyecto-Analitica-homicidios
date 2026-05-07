@@ -67,49 +67,12 @@ h1, h2, h3, p, label {
 # CARGAR MODELO Y DATOS
 # =========================
 
-@st.cache_resource
-def cargar_modelo():
-    try:
-        artefacto = joblib.load("mejor_modelo_homicidios.joblib")
-        claves_requeridas = ["modelo_extra_trees", "metricas_test_2021", "features", "alpha_lag"]
-        for clave in claves_requeridas:
-            if clave not in artefacto:
-                st.error(f"Error: El modelo no tiene la clave requerida: {clave}")
-                st.stop()
-        return artefacto
-    except FileNotFoundError:
-        st.error("Modelo no encontrado: mejor_modelo_homicidios.joblib")
-        st.stop()
-    except Exception as e:
-        st.error(f"Error al cargar el modelo: {str(e)}")
-        st.stop()
+artefacto = joblib.load("mejor_modelo_homicidios.joblib")
+modelo = artefacto["modelo_extra_trees"]
+metricas = artefacto["metricas_test_2021"]
+features_modelo = artefacto["features"]
 
-@st.cache_data
-def cargar_datos():
-    try:
-        datos = pd.read_excel("HOMICIDIO_Poblacion_InnerJoin.xlsx", engine="openpyxl")
-        if len(datos) == 0:
-            st.error("El archivo de datos está vacío.")
-            st.stop()
-        return datos
-    except FileNotFoundError:
-        st.error("Archivo de datos no encontrado: HOMICIDIO_Poblacion_InnerJoin.xlsx")
-        st.stop()
-    except Exception as e:
-        st.error(f"Error al cargar los datos: {str(e)}")
-        st.stop()
-
-try:
-    artefacto = cargar_modelo()
-    modelo = artefacto["modelo_extra_trees"]
-    metricas = artefacto["metricas_test_2021"]
-    features_modelo = artefacto["features"]
-    alpha_lag = artefacto["alpha_lag"]
-except Exception as e:
-    st.error(f"Error crítico al cargar componentes del modelo: {str(e)}")
-    st.stop()
-
-df = cargar_datos()
+df = pd.read_excel("HOMICIDIO_Poblacion_InnerJoin.xlsx")
 df.columns = df.columns.str.strip()
 
 # Detectar columnas automáticamente
@@ -135,69 +98,61 @@ for col in df.columns:
 # =========================
 
 def generar_prediccion_basica(departamento, anio):
-    try:
-        entrada = pd.DataFrame([{
-            "departamento": departamento.upper(),
-            "anio_centrado": anio - 2005,
-            "log_poblacion": 10,
-            "tasa_lag_1": 50,
-            "tasa_lag_2": 45,
-            "homicidios_lag_1": 1000,
-            "tasa_media_3_anios": 48,
-            "tasa_media_5_anios": 47,
-            "tasa_std_3_anios": 5,
-            "cambio_tasa_1_anio": 2,
-            "educacion_total_por_100k": 200,
-            "universitaria_por_100k": 80,
-            "posgrado_por_100k": 20,
-            "TECNICA PROFESIONAL": 100,
-            "TECNOLOGICA": 80,
-            "UNIVERSITARIA": 200,
-            "ESPECIALIZACION": 50,
-            "MAESTRIA": 30,
-            "DOCTORADO": 10
-        }])
+    entrada = pd.DataFrame([{
+        "departamento": departamento.upper(),
+        "anio_centrado": anio - 2005,
+        "log_poblacion": 10,
+        "tasa_lag_1": 50,
+        "tasa_lag_2": 45,
+        "homicidios_lag_1": 1000,
+        "tasa_media_3_anios": 48,
+        "tasa_media_5_anios": 47,
+        "tasa_std_3_anios": 5,
+        "cambio_tasa_1_anio": 2,
+        "educacion_total_por_100k": 200,
+        "universitaria_por_100k": 80,
+        "posgrado_por_100k": 20,
+        "TECNICA PROFESIONAL": 100,
+        "TECNOLOGICA": 80,
+        "UNIVERSITARIA": 200,
+        "ESPECIALIZACION": 50,
+        "MAESTRIA": 30,
+        "DOCTORADO": 10
+    }])
 
-        entrada = entrada[features_modelo].copy()
-        pred_ml = modelo.predict(entrada)[0]
-        pred = alpha_lag * entrada["tasa_lag_1"].values[0] + (1 - alpha_lag) * pred_ml
-        return max(pred, 0)
-    except Exception as e:
-        st.error(f"Error en prediccion: {str(e)}")
-        return None
+    pred_ml = modelo.predict(entrada)[0]
+    alpha = artefacto["alpha_lag"]
+
+    pred = alpha * entrada["tasa_lag_1"].values[0] + (1 - alpha) * pred_ml
+    return max(pred, 0)
 
 
 def generar_prediccion_desde_fila(fila, anio):
-    try:
-        entrada_dict = {}
+    entrada_dict = {}
 
-        for feature in features_modelo:
-            if feature in fila.index:
-                valor = fila[feature]
-                entrada_dict[feature] = valor if pd.notna(valor) else 0
-            else:
-                entrada_dict[feature] = 0
-
-        entrada = pd.DataFrame([entrada_dict])
-
-        if "departamento" in entrada.columns and col_departamento:
-            entrada["departamento"] = str(fila[col_departamento]).upper()
-
-        if "anio_centrado" in entrada.columns:
-            entrada["anio_centrado"] = anio - 2005
-
-        entrada = entrada[features_modelo].copy()
-        pred_ml = modelo.predict(entrada)[0]
-
-        if "tasa_lag_1" in entrada.columns:
-            pred = alpha_lag * entrada["tasa_lag_1"].values[0] + (1 - alpha_lag) * pred_ml
+    for feature in features_modelo:
+        if feature in fila.index:
+            entrada_dict[feature] = fila[feature]
         else:
-            pred = pred_ml
+            entrada_dict[feature] = 0
 
-        return max(pred, 0)
-    except Exception as e:
-        st.error(f"Error en prediccion desde fila: {str(e)}")
-        return 0
+    entrada = pd.DataFrame([entrada_dict])
+
+    if "departamento" in entrada.columns and col_departamento:
+        entrada["departamento"] = str(fila[col_departamento]).upper()
+
+    if "anio_centrado" in entrada.columns:
+        entrada["anio_centrado"] = anio - 2005
+
+    pred_ml = modelo.predict(entrada)[0]
+    alpha = artefacto["alpha_lag"]
+
+    if "tasa_lag_1" in entrada.columns:
+        pred = alpha * entrada["tasa_lag_1"].values[0] + (1 - alpha) * pred_ml
+    else:
+        pred = pred_ml
+
+    return max(pred, 0)
 
 
 # =========================
